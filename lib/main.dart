@@ -143,6 +143,10 @@ class Store extends ChangeNotifier {
 
   String? bgPath;
   double bgOpacity = 0.15;
+  double bgX = 0.0;
+  double bgY = 0.0;
+  bool songGridView = false;
+  String libraryTitle = 'Song List';
   Color accent = const Color(0xFF8E8A82);
   final Map<String, Color> _accents = {};
 
@@ -177,6 +181,10 @@ class Store extends ChangeNotifier {
     }
     bgPath = prefs.getString('bg');
     bgOpacity = prefs.getDouble('bgOpacity') ?? 0.15;
+    bgX = prefs.getDouble('bgX') ?? 0.0;
+    bgY = prefs.getDouble('bgY') ?? 0.0;
+    songGridView = prefs.getBool('songGridView') ?? false;
+    libraryTitle = prefs.getString('libraryTitle') ?? 'Song List';
     player.currentIndexStream.listen((i) {
       if (i != null && i < queue.length) {
         index = i;
@@ -398,7 +406,11 @@ class Store extends ChangeNotifier {
     final f = await File(r.files.single.path!)
         .copy('${dir.path}/bg_${DateTime.now().millisecondsSinceEpoch}.jpg');
     bgPath = f.path;
+    bgX = 0.0;
+    bgY = 0.0;
     await prefs.setString('bg', f.path);
+    await prefs.setDouble('bgX', bgX);
+    await prefs.setDouble('bgY', bgY);
     notifyListeners();
   }
 
@@ -409,8 +421,30 @@ class Store extends ChangeNotifier {
   }
 
   Future<void> setOpacity(double v) async {
-    bgOpacity = v;
-    await prefs.setDouble('bgOpacity', v);
+    bgOpacity = v.clamp(0.02, 0.5);
+    await prefs.setDouble('bgOpacity', bgOpacity);
+    notifyListeners();
+  }
+
+  Future<void> setBackgroundPosition({double? x, double? y}) async {
+    if (x != null) bgX = x.clamp(-1.0, 1.0);
+    if (y != null) bgY = y.clamp(-1.0, 1.0);
+    await prefs.setDouble('bgX', bgX);
+    await prefs.setDouble('bgY', bgY);
+    notifyListeners();
+  }
+
+  Future<void> resetBackgroundPosition() => setBackgroundPosition(x: 0, y: 0);
+
+  Future<void> setSongGridView(bool value) async {
+    songGridView = value;
+    await prefs.setBool('songGridView', value);
+    notifyListeners();
+  }
+
+  Future<void> setLibraryTitle(String value) async {
+    libraryTitle = value.trim().isEmpty ? 'Song List' : value.trim();
+    await prefs.setString('libraryTitle', libraryTitle);
     notifyListeners();
   }
 
@@ -575,7 +609,11 @@ class Backdrop extends StatelessWidget {
             if (store.bgPath != null && File(store.bgPath!).existsSync())
               Opacity(
                 opacity: store.bgOpacity,
-                child: Image.file(File(store.bgPath!), fit: BoxFit.cover),
+                child: Image.file(
+                  File(store.bgPath!),
+                  fit: BoxFit.cover,
+                  alignment: Alignment(store.bgX, store.bgY),
+                ),
               ),
             child,
           ],
@@ -641,6 +679,15 @@ class LibraryPage extends StatefulWidget {
 
 class _LibraryPageState extends State<LibraryPage> {
   int tab = 0;
+  bool searching = false;
+  String searchQuery = '';
+  final TextEditingController searchController = TextEditingController();
+
+  @override
+  void dispose() {
+    searchController.dispose();
+    super.dispose();
+  }
 
   Widget _tab(String t, int i) {
     final on = tab == i;
@@ -681,7 +728,19 @@ class _LibraryPageState extends State<LibraryPage> {
                     padding: const EdgeInsets.fromLTRB(24, 20, 12, 0),
                     child: Row(
                       children: [
-                        Expanded(child: Text('Pustaka', style: serif(42))),
+                        Expanded(child: Text(store.libraryTitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: serif(42))),
+                        if (tab == 0)
+                          IconButton(
+                            tooltip: 'Cari lagu',
+                            icon: Icon(searching ? Icons.close_rounded : Icons.search_rounded),
+                            onPressed: () {
+                              setState(() {
+                                searching = !searching;
+                                searchQuery = '';
+                                searchController.clear();
+                              });
+                            },
+                          ),
                         IconButton(
                           tooltip: 'Tambah lagu',
                           icon: const Icon(Icons.add_rounded),
@@ -705,13 +764,46 @@ class _LibraryPageState extends State<LibraryPage> {
                     padding: const EdgeInsets.symmetric(horizontal: 24),
                     child: Row(children: [_tab('LAGU', 0), _tab('ALBUM', 1)]),
                   ),
+                  if (tab == 0 && searching)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(24, 8, 24, 4),
+                      child: TextField(
+                        controller: searchController,
+                        autofocus: true,
+                        onChanged: (v) => setState(() => searchQuery = v.trim().toLowerCase()),
+                        style: sans(14),
+                        decoration: InputDecoration(
+                          hintText: 'Cari judul lagu atau artis...',
+                          hintStyle: sans(13, c: muted(0.4)),
+                          prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                          filled: true,
+                          fillColor: Colors.white.withValues(alpha: 0.06),
+                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+                          contentPadding: const EdgeInsets.symmetric(vertical: 10),
+                        ),
+                      ),
+                    ),
+                  if (tab == 0)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(24, 4, 16, 0),
+                      child: Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+                        IconButton(tooltip: 'Tampilan daftar', visualDensity: VisualDensity.compact,
+                          onPressed: () => store.setSongGridView(false),
+                          icon: Icon(Icons.view_list_rounded, color: !store.songGridView ? store.light : muted(0.45))),
+                        IconButton(tooltip: 'Tampilan kotak', visualDensity: VisualDensity.compact,
+                          onPressed: () => store.setSongGridView(true),
+                          icon: Icon(Icons.grid_view_rounded, color: store.songGridView ? store.light : muted(0.45))),
+                      ]),
+                    ),
                   if (store.busy)
                     LinearProgressIndicator(
                         minHeight: 2, color: store.light, backgroundColor: Colors.transparent),
                   Expanded(
                     child: AnimatedSwitcher(
                       duration: const Duration(milliseconds: 300),
-                      child: tab == 0 ? const SongList(key: ValueKey(0)) : const AlbumGrid(key: ValueKey(1)),
+                      child: tab == 0
+                        ? SongList(key: ValueKey(store.songGridView), query: searchQuery, grid: store.songGridView)
+                        : const AlbumGrid(key: ValueKey(1)),
                     ),
                   ),
                   if (store.current != null) const MiniPlayer(),
@@ -726,18 +818,43 @@ class _LibraryPageState extends State<LibraryPage> {
 }
 
 class SongList extends StatelessWidget {
-  const SongList({super.key});
+  const SongList({super.key, this.query = '', this.grid = false});
+  final String query;
+  final bool grid;
 
   @override
   Widget build(BuildContext context) {
-    final ts = store.sortedTracks;
+    final ts = store.sortedTracks.where((t) =>
+      t.title.toLowerCase().contains(query) || t.artist.toLowerCase().contains(query)).toList();
     if (ts.isEmpty) {
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(40),
-          child: Text('Belum ada lagu.\nTekan + untuk menambah.',
+          child: Text(query.isEmpty ? 'Belum ada lagu.\nTekan + untuk menambah.' : 'Lagu tidak ditemukan.',
               textAlign: TextAlign.center, style: serif(24, w: FontWeight.w500, c: muted(0.5))),
         ),
+      );
+    }
+    if (grid) {
+      return GridView.builder(
+        padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
+        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: 2, crossAxisSpacing: 16, mainAxisSpacing: 18, childAspectRatio: 0.78),
+        itemCount: ts.length,
+        itemBuilder: (context, i) {
+          final t = ts[i];
+          final playing = store.current?.id == t.id;
+          return GestureDetector(
+            onTap: () => store.playQueue(ts, i),
+            onLongPress: () => trackMenu(context, t),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Expanded(child: LayoutBuilder(builder: (context, constraints) => Art(path: store.artOf(t), size: constraints.maxWidth, radius: 8, cache: 400))),
+              const SizedBox(height: 8),
+              Text(t.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: sans(14, w: FontWeight.w600, c: playing ? store.light : kText)),
+              Text(t.artist, maxLines: 1, overflow: TextOverflow.ellipsis, style: sans(12, c: muted(0.5))),
+            ]),
+          );
+        },
       );
     }
     return ListView.builder(
@@ -832,7 +949,20 @@ class _MiniPlayerBody extends StatelessWidget {
           color: Colors.white.withValues(alpha: 0.08),
           borderRadius: BorderRadius.circular(16),
         ),
-        child: Row(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            StreamBuilder<Duration?>(stream: store.player.durationStream, builder: (context, ds) {
+              final total = ds.data?.inMilliseconds ?? 0;
+              return StreamBuilder<Duration>(stream: store.player.positionStream, builder: (context, ps) {
+                final current = ps.data?.inMilliseconds ?? 0;
+                final progress = total <= 0 ? 0.0 : (current / total).clamp(0.0, 1.0);
+                return ClipRRect(borderRadius: BorderRadius.circular(4), child: LinearProgressIndicator(
+                  value: progress, minHeight: 2, backgroundColor: Colors.white12, valueColor: AlwaysStoppedAnimation<Color>(store.light)));
+              });
+            }),
+            const SizedBox(height: 6),
+            Row(
           children: [
             Art(path: store.artOf(t), size: 44, radius: 8, cache: 150),
             const SizedBox(width: 12),
@@ -858,6 +988,8 @@ class _MiniPlayerBody extends StatelessWidget {
             IconButton(
               icon: const Icon(Icons.skip_next_rounded, size: 28),
               onPressed: () => store.player.seekToNext(),
+            ),
+          ],
             ),
           ],
         ),
@@ -1594,6 +1726,38 @@ class SettingsPage extends StatelessWidget {
                       max: 0.5,
                       value: store.bgOpacity.clamp(0.02, 0.5),
                       onChanged: store.setOpacity,
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                    child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+                      Text('Posisi horizontal', style: sans(14)),
+                      TextButton(onPressed: store.resetBackgroundPosition, child: const Text('Reset posisi')),
+                    ]),
+                  ),
+                  Slider(min: -1, max: 1, value: store.bgX, onChanged: (v) => store.setBackgroundPosition(x: v)),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: Text('Posisi vertikal', style: sans(14)),
+                  ),
+                  Slider(min: -1, max: 1, value: store.bgY, onChanged: (v) => store.setBackgroundPosition(y: v)),
+                  const SizedBox(height: 20),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: Text('JUDUL HALAMAN DEPAN', style: sans(11, w: FontWeight.w600, c: muted(0.5), ls: 2.0)),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+                    child: TextFormField(
+                      key: ValueKey(store.libraryTitle),
+                      initialValue: store.libraryTitle,
+                      maxLength: 28,
+                      style: sans(14),
+                      decoration: InputDecoration(
+                        hintText: 'Contoh: Song List', counterStyle: sans(10, c: muted(0.4)),
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                      ),
+                      onFieldSubmitted: store.setLibraryTitle,
                     ),
                   ),
                   Padding(
