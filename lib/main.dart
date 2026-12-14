@@ -55,8 +55,10 @@ Route<T> softRoute<T>(Widget page) => PageRouteBuilder<T>(
 // ───────────────────────── Model ─────────────────────────
 
 class Track {
-  final String id, path, title, artist, albumId;
-  final int no, ms;
+  final String id, path;
+  final int ms;
+  String title, artist, albumId;
+  int no;
   Track({
     required this.id,
     required this.path,
@@ -336,6 +338,38 @@ class Store extends ChangeNotifier {
     } catch (_) {}
     tracks.removeWhere((x) => x.id == t.id);
     if (!tracks.any((x) => x.albumId == t.albumId)) albums.remove(t.albumId);
+    await save();
+    notifyListeners();
+  }
+
+  Future<void> editTrack(Track t,
+      {required String title, required String artist, required String album, required int no}) async {
+    t.title = title.trim().isEmpty ? t.title : title.trim();
+    t.artist = artist.trim().isEmpty ? t.artist : artist.trim();
+    t.no = no;
+    final old = albums[t.albumId];
+    final newTitle = album.trim();
+    if (old != null && newTitle.isNotEmpty && newTitle.toLowerCase() != old.title.toLowerCase()) {
+      AlbumInfo? target;
+      for (final a in albums.values) {
+        if (a.id != old.id && a.title.toLowerCase() == newTitle.toLowerCase()) {
+          target = a;
+          break;
+        }
+      }
+      final oldCount = tracks.where((x) => x.albumId == old.id).length;
+      if (target != null) {
+        t.albumId = target.id;
+        if (oldCount <= 1) albums.remove(old.id);
+      } else if (oldCount <= 1) {
+        old.title = newTitle;
+      } else {
+        var id = '${newTitle.toLowerCase()}|${t.artist.toLowerCase()}';
+        if (albums.containsKey(id)) id = '$id|${DateTime.now().microsecondsSinceEpoch}';
+        albums[id] = AlbumInfo(id: id, title: newTitle, artist: t.artist);
+        t.albumId = id;
+      }
+    }
     await save();
     notifyListeners();
   }
@@ -722,22 +756,7 @@ class SongList extends StatelessWidget {
           subtitle: Text(t.artist,
               maxLines: 1, overflow: TextOverflow.ellipsis, style: sans(13, c: muted(0.5))),
           onTap: () => store.playQueue(ts, i),
-          onLongPress: () async {
-            final ok = await showDialog<bool>(
-              context: context,
-              builder: (c) => AlertDialog(
-                backgroundColor: const Color(0xFF1A1A1E),
-                title: Text('Hapus lagu?', style: serif(24)),
-                content: Text('"${t.title}" dihapus dari pustaka dan penyimpanan aplikasi.',
-                    style: sans(14, c: muted(0.7))),
-                actions: [
-                  TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Batal')),
-                  TextButton(onPressed: () => Navigator.pop(c, true), child: const Text('Hapus')),
-                ],
-              ),
-            );
-            if (ok == true) store.deleteTrack(t);
-          },
+          onLongPress: () => trackMenu(context, t),
         );
       },
     );
@@ -793,6 +812,15 @@ class MiniPlayer extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    return ListenableBuilder(listenable: store, builder: (context, _) => _MiniPlayerBody());
+  }
+}
+
+class _MiniPlayerBody extends StatelessWidget {
+  _MiniPlayerBody();
+
+  @override
+  Widget build(BuildContext context) {
     final t = store.current;
     if (t == null) return const SizedBox.shrink();
     return GestureDetector(
@@ -806,7 +834,7 @@ class MiniPlayer extends StatelessWidget {
         ),
         child: Row(
           children: [
-            Hero(tag: 'np-art', child: Art(path: store.artOf(t), size: 44, radius: 8, cache: 150)),
+            Art(path: store.artOf(t), size: 44, radius: 8, cache: 150),
             const SizedBox(width: 12),
             Expanded(
               child: Column(
@@ -1201,6 +1229,7 @@ class _AlbumPageState extends State<AlbumPage> {
                         for (var i = 0; i < ts.length; i++)
                           InkWell(
                             onTap: () => store.playQueue(ts, i),
+                            onLongPress: () => trackMenu(context, ts[i]),
                             child: Padding(
                               padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 11),
                               child: Row(
@@ -1358,6 +1387,134 @@ Future<void> editAlbum(BuildContext context, AlbumInfo a) async {
 }
 
 // ───────────────────────── Pengaturan ─────────────────────────
+
+Widget editField(TextEditingController c, String l, {int lines = 1, TextInputType? type}) => Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: TextField(
+        controller: c,
+        maxLines: lines,
+        minLines: 1,
+        keyboardType: type,
+        style: sans(15),
+        decoration: InputDecoration(
+          labelText: l,
+          labelStyle: sans(13, c: muted(0.5)),
+          enabledBorder: const UnderlineInputBorder(borderSide: BorderSide(color: Colors.white24)),
+          focusedBorder: const UnderlineInputBorder(borderSide: BorderSide(color: Colors.white54)),
+        ),
+      ),
+    );
+
+Future<void> trackMenu(BuildContext context, Track t) async {
+  await showModalBottomSheet(
+    context: context,
+    backgroundColor: const Color(0xFF1A1A1E),
+    shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+    builder: (c) => SafeArea(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(24, 20, 24, 8),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Text(t.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: serif(24)),
+            ),
+          ),
+          ListTile(
+            leading: const Icon(Icons.edit_outlined),
+            title: Text('Edit lagu', style: sans(15)),
+            onTap: () {
+              Navigator.pop(c);
+              editTrackSheet(context, t);
+            },
+          ),
+          ListTile(
+            leading: const Icon(Icons.delete_outline_rounded),
+            title: Text('Hapus lagu', style: sans(15)),
+            onTap: () async {
+              Navigator.pop(c);
+              final ok = await showDialog<bool>(
+                context: context,
+                builder: (d) => AlertDialog(
+                  backgroundColor: const Color(0xFF1A1A1E),
+                  title: Text('Hapus lagu?', style: serif(24)),
+                  content: Text('"${t.title}" dihapus dari pustaka dan penyimpanan aplikasi.',
+                      style: sans(14, c: muted(0.7))),
+                  actions: [
+                    TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('Batal')),
+                    TextButton(onPressed: () => Navigator.pop(d, true), child: const Text('Hapus')),
+                  ],
+                ),
+              );
+              if (ok == true) store.deleteTrack(t);
+            },
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+Future<void> editTrackSheet(BuildContext context, Track t) async {
+  final title = TextEditingController(text: t.title);
+  final artist = TextEditingController(text: t.artist);
+  final album = TextEditingController(text: store.albumOf(t)?.title ?? '');
+  final no = TextEditingController(text: t.no > 0 ? '${t.no}' : '');
+  await showModalBottomSheet(
+    context: context,
+    isScrollControlled: true,
+    backgroundColor: const Color(0xFF1A1A1E),
+    shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+    builder: (c) => Padding(
+      padding: EdgeInsets.fromLTRB(24, 22, 24, MediaQuery.of(c).viewInsets.bottom + 20),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Edit lagu', style: serif(28)),
+            editField(title, 'Judul lagu'),
+            editField(artist, 'Penyanyi / band'),
+            editField(album, 'Album'),
+            editField(no, 'Nomor track', type: TextInputType.number),
+            const SizedBox(height: 10),
+            TextButton.icon(
+              icon: const Icon(Icons.image_outlined, size: 18),
+              label: const Text('Ganti artwork album'),
+              onPressed: () {
+                final a = store.albumOf(t);
+                if (a != null) store.pickAlbumArt(a);
+              },
+            ),
+            const SizedBox(height: 6),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton(
+                style: FilledButton.styleFrom(
+                  backgroundColor: store.light,
+                  foregroundColor: kBase,
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                ),
+                onPressed: () {
+                  store.editTrack(
+                    t,
+                    title: title.text,
+                    artist: artist.text,
+                    album: album.text,
+                    no: int.tryParse(no.text.trim()) ?? 0,
+                  );
+                  Navigator.pop(c);
+                },
+                child: Text('Simpan', style: sans(15, w: FontWeight.w600, c: kBase)),
+              ),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+}
 
 class SettingsPage extends StatelessWidget {
   const SettingsPage({super.key});
