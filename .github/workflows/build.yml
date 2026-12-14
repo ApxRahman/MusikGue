@@ -48,6 +48,42 @@ jobs:
           open(p, 'w', encoding='utf-8').write(s)
           EOF
 
+      - name: Paksa compileSdk 36 untuk semua plugin
+        run: |
+          if [ -f android/build.gradle.kts ]; then
+          cat >> android/build.gradle.kts <<'EOF'
+
+          subprojects {
+              val fixSdk: (Project) -> Unit = { p ->
+                  val ext = p.extensions.findByName("android")
+                  if (ext != null) {
+                      val names = listOf("setCompileSdkVersion", "compileSdkVersion")
+                      for (n in names) {
+                          try {
+                              ext.javaClass.getMethod(n, Int::class.javaPrimitiveType!!).invoke(ext, 36)
+                              break
+                          } catch (e: Exception) {
+                          }
+                      }
+                  }
+              }
+              if (state.executed) fixSdk(this) else afterEvaluate { fixSdk(this) }
+          }
+          EOF
+          elif [ -f android/build.gradle ]; then
+          cat >> android/build.gradle <<'EOF'
+
+          subprojects {
+              def fixSdk = { p ->
+                  if (p.hasProperty('android')) {
+                      try { p.android.compileSdkVersion 36 } catch (Exception e) {}
+                  }
+              }
+              if (project.state.executed) { fixSdk(project) } else { afterEvaluate { fixSdk(it) } }
+          }
+          EOF
+          fi
+
       - name: Ambil dependensi
         run: flutter pub get
 
