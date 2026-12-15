@@ -48,6 +48,15 @@ jobs:
           open(p, 'w', encoding='utf-8').write(s)
           EOF
 
+      - name: Cek AndroidManifest
+        run: |
+          M=android/app/src/main/AndroidManifest.xml
+          cat "$M"
+          grep -qF 'com.ryanheise.audioservice.AudioService"' "$M" || { echo "GAGAL: service AudioService tidak ada di manifest"; exit 1; }
+          grep -qF 'com.ryanheise.audioservice.AudioServiceActivity' "$M" || { echo "GAGAL: AudioServiceActivity tidak ada di manifest"; exit 1; }
+          grep -qF 'com.ryanheise.audioservice.MediaButtonReceiver' "$M" || { echo "GAGAL: MediaButtonReceiver tidak ada di manifest"; exit 1; }
+          grep -qF 'android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK' "$M" || { echo "GAGAL: izin FOREGROUND_SERVICE_MEDIA_PLAYBACK tidak ada di manifest"; exit 1; }
+
       - name: Paksa compileSdk 36 untuk semua plugin
         run: |
           if [ -f android/build.gradle.kts ]; then
