@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:ui' show PlatformDispatcher;
 
 import 'package:audio_metadata_reader/audio_metadata_reader.dart' as amr;
 import 'package:file_picker/file_picker.dart';
@@ -128,6 +129,20 @@ class AlbumInfo {
       );
 }
 
+// ───────────────────────── Diagnostik ─────────────────────────
+
+const String kVersion = '1.0.1+2';
+final List<String> _diag = [];
+final ValueNotifier<List<String>> diagLog = ValueNotifier<List<String>>([]);
+
+void logDiag(String msg) {
+  final n = DateTime.now();
+  String two(int v) => v.toString().padLeft(2, '0');
+  _diag.add('${two(n.hour)}:${two(n.minute)}:${two(n.second)}  $msg');
+  if (_diag.length > 80) _diag.removeRange(0, _diag.length - 80);
+  Future.microtask(() => diagLog.value = List<String>.of(_diag));
+}
+
 // ───────────────────────── Store ─────────────────────────
 
 class Store extends ChangeNotifier {
@@ -185,6 +200,12 @@ class Store extends ChangeNotifier {
     bgY = prefs.getDouble('bgY') ?? 0.0;
     songGridView = prefs.getBool('songGridView') ?? false;
     libraryTitle = prefs.getString('libraryTitle') ?? 'Song List';
+    player.playbackEventStream.listen((_) {}, onError: (Object e, StackTrace st) {
+      logDiag('playbackEvent error: $e');
+    });
+    player.playerStateStream.listen((s) {
+      logDiag('state: ${s.processingState.name}, playing=${s.playing}');
+    });
     player.currentIndexStream.listen((i) {
       if (i != null && i < queue.length) {
         index = i;
@@ -243,11 +264,20 @@ class Store extends ChangeNotifier {
     if (list.isEmpty) return;
     queue = list;
     index = i;
-    await player.setAudioSource(
-      ConcatenatingAudioSource(children: list.map(_src).toList()),
-      initialIndex: i,
-    );
-    player.play();
+    logDiag('playQueue: ${list.length} lagu, mulai #$i');
+    try {
+      await player.setAudioSource(
+        ConcatenatingAudioSource(children: list.map(_src).toList()),
+        initialIndex: i,
+      );
+      logDiag('setAudioSource OK');
+    } catch (e) {
+      logDiag('setAudioSource GAGAL: $e');
+      return;
+    }
+    player.play().catchError((Object e) {
+      logDiag('play GAGAL: $e');
+    });
     _updateAccent();
     notifyListeners();
   }
@@ -545,12 +575,26 @@ final Store store = Store();
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await JustAudioBackground.init(
-    androidNotificationChannelId: 'com.lokal.musik.channel.audio',
-    androidNotificationChannelName: 'Pemutar musik',
-    androidNotificationOngoing: true,
-  );
+  FlutterError.onError = (details) {
+    logDiag('FlutterError: ${details.exceptionAsString()}');
+    FlutterError.presentError(details);
+  };
+  PlatformDispatcher.instance.onError = (error, stack) {
+    logDiag('Error: $error');
+    return true;
+  };
+  try {
+    await JustAudioBackground.init(
+      androidNotificationChannelId: 'com.lokal.musik.channel.audio',
+      androidNotificationChannelName: 'Pemutar musik',
+      androidNotificationOngoing: true,
+    );
+    logDiag('JustAudioBackground.init OK');
+  } catch (e) {
+    logDiag('JustAudioBackground.init GAGAL: $e');
+  }
   await store.init();
+  logDiag('store.init OK, ${store.tracks.length} lagu');
   SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(
     statusBarColor: Colors.transparent,
     statusBarIconBrightness: Brightness.light,
@@ -1767,6 +1811,32 @@ class SettingsPage extends StatelessWidget {
                       'Tekan lama sebuah lagu di daftar untuk menghapusnya.',
                       style: sans(13, c: muted(0.45)),
                     ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 32, 16, 0),
+                    child: Text('DIAGNOSTIK  ·  v$kVersion',
+                        style: sans(11, w: FontWeight.w600, c: muted(0.5), ls: 2.4)),
+                  ),
+                  ValueListenableBuilder<List<String>>(
+                    valueListenable: diagLog,
+                    builder: (context, lines, _) {
+                      final text = lines.isEmpty ? 'Belum ada catatan.' : lines.join('\n');
+                      return Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            SelectableText(text, style: sans(11, c: muted(0.7))),
+                            const SizedBox(height: 8),
+                            TextButton.icon(
+                              icon: const Icon(Icons.copy_rounded, size: 16),
+                              label: const Text('Salin catatan'),
+                              onPressed: () => Clipboard.setData(ClipboardData(text: text)),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
                   ),
                 ],
               );
